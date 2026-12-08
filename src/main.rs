@@ -18,6 +18,10 @@ use eframe::egui::{self, FontData, FontDefinitions, FontFamily};
 
 use vcam::rvm::RvmEngine;
 use vcam::{capture, imgproc, paths, virtualcam, Frame};
+use windows::core::w;
+use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, WAIT_OBJECT_0};
+use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, INFINITE};
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, IsIconic, SetForegroundWindow, ShowWindow, ASFW_ANY, SW_RESTORE, SW_SHOW};
 
 /// `vcam.exe --selftest`: exercise the matting engine and drivers without a
 /// camera or GUI, writing the result to vcam_selftest.txt (the windowed build
@@ -106,6 +110,19 @@ fn main() -> eframe::Result {
     if std::env::args().any(|a| a == "--selftest") {
         std::process::exit(selftest());
     }
+    // An auto-reset event is both the instance marker and the activation
+    // signal. Signals sent during startup remain pending until the window exists.
+    let event = unsafe { CreateEventW(None, false, false, w!("Local\\vcam-single-instance-activation")) }
+        .expect("could not create the single-instance event");
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        unsafe {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+            let _ = SetEvent(event);
+            let _ = CloseHandle(event);
+        }
+        return Ok(());
+    }
+    let event_handle = event.0 as isize;
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("vcam — Virtual Camera")
         .with_inner_size([1120.0, 680.0])
@@ -121,6 +138,18 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             install_fonts(&cc.egui_ctx);
+            if let Some(main) = app::main_hwnd(cc) {
+                let ctx = cc.egui_ctx.clone();
+                std::thread::spawn(move || unsafe {
+                    let event = HANDLE(event_handle as _);
+                    while WaitForSingleObject(event, INFINITE) == WAIT_OBJECT_0 {
+                        let hwnd = HWND(main as _);
+                        let _ = ShowWindow(hwnd, if IsIconic(hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
+                        let _ = SetForegroundWindow(hwnd);
+                        ctx.request_repaint();
+                    }
+                });
+            }
             Ok(Box::new(app::App::new(cc)))
         }),
     )

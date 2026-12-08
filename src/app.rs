@@ -208,7 +208,7 @@ pub fn friendly_error(raw: &str) -> String {
 }
 
 /// The egui window's handle, for the tray icon to show and hide it.
-fn main_hwnd(cc: &eframe::CreationContext<'_>) -> Option<isize> {
+pub(crate) fn main_hwnd(cc: &eframe::CreationContext<'_>) -> Option<isize> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match cc.window_handle().ok()?.as_raw() {
         RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
